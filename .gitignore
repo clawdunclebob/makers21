@@ -1,5 +1,7 @@
 .idea
-node_modules
+
+model/
+node_modules/
 
 .DS_Store
 *.crt
