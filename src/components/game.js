@@ -172,6 +172,12 @@ class Game /*extends THREE.EventDispatcher*/ {
     async onStart() {
         this.ui.showRequestStart();
         try {
+            // Send NPC count to server before starting
+            const npcSlider = document.getElementById('npc-count');
+            const npcCount = npcSlider ? parseInt(npcSlider.value) || 0 : 0;
+            if (npcCount > 0) {
+                await this.network.rpcMake('setNpcCount', { count: npcCount });
+            }
             await this.network.start(this.localState.nick);
         } catch (error) {
             console.error(error);
@@ -205,6 +211,15 @@ class Game /*extends THREE.EventDispatcher*/ {
         });
         // Set initial input values
         this.setInputs();
+
+        // NPC count slider
+        const npcSlider = document.getElementById('npc-count');
+        const npcLabel = document.getElementById('npc-count-label');
+        if (npcSlider && npcLabel) {
+            npcSlider.addEventListener('input', () => {
+                npcLabel.textContent = npcSlider.value;
+            });
+        }
 
         // Show face control panel (toolbar always visible for toggle)
         const facePanel = document.getElementById('face-panel');

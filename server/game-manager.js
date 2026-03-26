@@ -1,68 +1,131 @@
-const dummyInterval = 1000;
+const NPC_UPDATE_INTERVAL = 100; // ms, matches config.updateInterval
+const SIZE = 500;
+const HEIGHT = SIZE * 0.4; // 200
+const GATE_SIZE = SIZE / 60;
+const SPEED = SIZE / 10588; // matches config.distancePerMS
+
+const NPC_NAMES = [
+  'Bot_Alpha', 'Bot_Bravo', 'Bot_Charlie', 'Bot_Delta', 'Bot_Echo',
+  'Bot_Foxtrot', 'Bot_Golf', 'Bot_Hotel', 'Bot_India', 'Bot_Juliet',
+  'Bot_Kilo', 'Bot_Lima', 'Bot_Mike', 'Bot_Nova', 'Bot_Oscar',
+  'Bot_Papa', 'Bot_Quebec', 'Bot_Romeo', 'Bot_Sierra', 'Bot_Tango'
+];
+
+class NPC {
+  constructor(nick, isRed) {
+    this.nick = nick;
+    this.isRed = isRed;
+
+    // Start near own gate with some randomness
+    const homeGateZ = isRed ? SIZE : -SIZE; // red starts near blue gate side? no — red team's home gate is at z=-500
+    // Actually: red gate at z=-SIZE, blue gate at z=+SIZE
+    // Players start near their OWN gate and fly toward enemy gate
+    const myGateZ = isRed ? -SIZE : SIZE;
+
+    this.pos = {
+      x: (Math.random() - 0.5) * SIZE * 0.5,
+      y: HEIGHT * 0.3 + Math.random() * HEIGHT * 0.4,
+      z: myGateZ * 0.9 + (Math.random() - 0.5) * SIZE * 0.2
+    };
+
+    // Direction: toward enemy gate
+    this.dir = { x: 0, y: 0, z: isRed ? 1 : -1 };
+
+    // AI state
+    this.state = 'roam'; // roam, attack, retreat
+    this.steerTimer = 0;
+    this.wobble = { x: 0, y: 0 }; // random offset for variety
+    this.holdingFlag = false;
+  }
+
+  update(delta, gameState) {
+    const enemyGateZ = this.isRed ? SIZE : -SIZE;
+    const homeGateZ = this.isRed ? -SIZE : SIZE;
+    const gateY = HEIGHT / 2 + GATE_SIZE / 2;
+
+    // Determine target based on state
+    let targetX, targetY, targetZ;
+
+    if (this.holdingFlag) {
+      // Go home with flag
+      targetX = 0;
+      targetY = gateY;
+      targetZ = homeGateZ;
+    } else {
+      // Head toward enemy gate with some wander
+      this.steerTimer -= delta;
+      if (this.steerTimer <= 0) {
+        this.wobble.x = (Math.random() - 0.5) * SIZE * 0.6;
+        this.wobble.y = (Math.random() - 0.5) * HEIGHT * 0.3;
+        this.steerTimer = 2000 + Math.random() * 3000; // re-steer every 2-5 sec
+      }
+      targetX = this.wobble.x;
+      targetY = gateY + this.wobble.y;
+      targetZ = enemyGateZ;
+    }
+
+    // Steer toward target
+    const dx = targetX - this.pos.x;
+    const dy = targetY - this.pos.y;
+    const dz = targetZ - this.pos.z;
+    const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+
+    if (dist > 1) {
+      const targetDir = { x: dx / dist, y: dy / dist, z: dz / dist };
+      const steerRate = 0.03 * (delta / 16);
+      this.dir.x += (targetDir.x - this.dir.x) * steerRate;
+      this.dir.y += (targetDir.y - this.dir.y) * steerRate;
+      this.dir.z += (targetDir.z - this.dir.z) * steerRate;
+    }
+
+    // Normalize direction
+    const len = Math.sqrt(this.dir.x * this.dir.x + this.dir.y * this.dir.y + this.dir.z * this.dir.z);
+    if (len > 0.001) {
+      this.dir.x /= len;
+      this.dir.y /= len;
+      this.dir.z /= len;
+    }
+
+    // Move forward
+    this.pos.x += this.dir.x * SPEED * delta;
+    this.pos.y += this.dir.y * SPEED * delta;
+    this.pos.z += this.dir.z * SPEED * delta;
+
+    // Clamp to bounds with soft bounce
+    if (this.pos.x < -SIZE / 2 + 10) { this.pos.x = -SIZE / 2 + 10; this.dir.x = Math.abs(this.dir.x) * 0.5; }
+    if (this.pos.x > SIZE / 2 - 10) { this.pos.x = SIZE / 2 - 10; this.dir.x = -Math.abs(this.dir.x) * 0.5; }
+    if (this.pos.y < 10) { this.pos.y = 10; this.dir.y = Math.abs(this.dir.y) * 0.3; }
+    if (this.pos.y > HEIGHT - 10) { this.pos.y = HEIGHT - 10; this.dir.y = -Math.abs(this.dir.y) * 0.3; }
+    if (this.pos.z < -SIZE + 10) { this.pos.z = -SIZE + 10; this.dir.z = Math.abs(this.dir.z) * 0.5; }
+    if (this.pos.z > SIZE - 10) { this.pos.z = SIZE - 10; this.dir.z = -Math.abs(this.dir.z) * 0.5; }
+  }
+
+  getPositionData() {
+    return {
+      type: "pos",
+      nick: this.nick,
+      moving: true,
+      pos: {
+        x: Math.round(this.pos.x * 100) / 100,
+        y: Math.round(this.pos.y * 100) / 100,
+        z: Math.round(this.pos.z * 100) / 100
+      },
+      dir: {
+        x: Math.round(this.dir.x * 10000) / 10000,
+        y: Math.round(this.dir.y * 10000) / 10000,
+        z: Math.round(this.dir.z * 10000) / 10000
+      }
+    };
+  }
+}
+
 class GameManager /*extends THREE.EventDispatcher*/ {
     //////////////////////////////////////////////////////////
     constructor(deepStream){
       this.client = deepStream;
+      this.npcCount = 0; // requested NPC count
       this.resetState();
       this.init();
-      //this.client.event.subscribe('managerState', state => {this.state = state});
-    }
-    //////////////////////////////////////////////////////////
-    moveDum(){
-      //console.log('move dummies');
-      const direction = {x:0,y:0,z:0};
-      const posFactor = 0.5;
-      for(let d of this.dummies){
-        d.pos.x += posFactor *(Math.random() - 1);
-        d.pos.y += posFactor/10 *(Math.random() - 1);
-        d.pos.z += posFactor *(Math.random() - 1);
-        this.client.event.emit('player',{
-          type:"pos",
-          targetPos:d.pos,
-          dir:direction,
-          nick: d.nick,
-           // old
-          //pos:cam.position,
-          moving: true,
-          // new
-          targetTS: Date.now() + dummyInterval
-          //quaternion: quaternion
-        });
-      }
-    }
-    //////////////////////////////////////////////////////////
-    addDumTeam(isRed, indx){
-      const nick = (isRed? 'red':'blue') + '_dummie_'+ indx;
-      //console.log('add dummie', nick);
-      const dum = {
-        nick: nick,
-        pos:{
-          x:10 *(Math.random() - 1),
-          y:5,z:0,
-          z:10 *(Math.random() - 1),
-        }
-      }
-      this.dummies.push(dum);
-
-      if(isRed){
-        this.state.red.push(nick);
-      }
-      else{
-        this.state.blue.push(nick);
-      }
-      this.tellState();
-    }
-    //////////////////////////////////////////////////////////
-    addDum(){
-      let indx = this.state.red?.length;
-      // red
-      this.addDumTeam(true, indx);
-      // blue
-      this.addDumTeam(false, indx);
-      // move random
-      if(!this.tidMoveDum){
-        this.tidMoveDum = setInterval(this.moveDum.bind(this), dummyInterval);
-      }
     }
     //////////////////////////////////////////////////////////
     resetState(){
@@ -77,14 +140,95 @@ class GameManager /*extends THREE.EventDispatcher*/ {
         winnerNick:null,
         winnerIsRed:false
       };
-      // reset dummies
-      this.dummies = [];
-      if(this.tidMoveDum){
-        clearInterval(this.tidMoveDum);
-        this.tidMoveDum = 0;
+      // reset NPCs
+      this.npcs = [];
+      if(this.tidNpcUpdate){
+        clearInterval(this.tidNpcUpdate);
+        this.tidNpcUpdate = 0;
       }
       // reset activity tracking
       this.lastActivity = {};
+    }
+    //////////////////////////////////////////////////////////
+    startNpcs(){
+      if(this.npcCount <= 0) return;
+      const count = Math.min(this.npcCount, NPC_NAMES.length);
+      const perTeam = Math.floor(count / 2);
+      let nameIdx = 0;
+
+      // Add to red team
+      for(let i = 0; i < perTeam; i++){
+        const nick = NPC_NAMES[nameIdx++];
+        this.npcs.push(new NPC(nick, true));
+        this.state.red.push(nick);
+      }
+      // Add to blue team
+      for(let i = 0; i < perTeam; i++){
+        const nick = NPC_NAMES[nameIdx++];
+        this.npcs.push(new NPC(nick, false));
+        this.state.blue.push(nick);
+      }
+      // If odd count, add one more to smaller team
+      if(count > perTeam * 2){
+        const nick = NPC_NAMES[nameIdx++];
+        const addToRed = this.state.red.length <= this.state.blue.length;
+        this.npcs.push(new NPC(nick, addToRed));
+        (addToRed ? this.state.red : this.state.blue).push(nick);
+      }
+
+      console.log(`Started ${this.npcs.length} NPCs`);
+
+      // Start NPC update loop
+      this.lastNpcUpdate = Date.now();
+      this.tidNpcUpdate = setInterval(() => {
+        const now = Date.now();
+        const delta = now - this.lastNpcUpdate;
+        this.lastNpcUpdate = now;
+
+        for(const npc of this.npcs){
+          // Update flag holding state from game state
+          npc.holdingFlag = (this.state.redHolder === npc.nick || this.state.blueHolder === npc.nick);
+
+          npc.update(delta, this.state);
+
+          // Broadcast position
+          this.client.event.emit('player', npc.getPositionData());
+
+          // Check gate pass for NPCs holding flag
+          if(npc.holdingFlag){
+            const homeGateZ = npc.isRed ? -SIZE : SIZE;
+            const gateY = HEIGHT / 2 + GATE_SIZE / 2;
+            const dx = npc.pos.x - 0; // gates at x=0
+            const dy = npc.pos.y - gateY;
+            const dz = npc.pos.z - homeGateZ;
+            const dist = Math.sqrt(dx*dx + dy*dy + dz*dz);
+            if(dist < SPEED * 200){ // same as config.gatePassDistance
+              // NPC wins!
+              this.state.winnerNick = npc.nick;
+              this.state.winnerIsRed = npc.isRed;
+              console.log('NPC winner!', npc.nick);
+              this.tellState();
+            }
+          }
+
+          // Check gate capture for NPCs (enemy gate)
+          if(!npc.holdingFlag){
+            const enemyGateZ = npc.isRed ? SIZE : -SIZE;
+            const gateY = HEIGHT / 2 + GATE_SIZE / 2;
+            const dx = npc.pos.x;
+            const dy = npc.pos.y - gateY;
+            const dz = npc.pos.z - enemyGateZ;
+            const dist = Math.sqrt(dx*dx + dy*dy + dz*dz);
+            const flagHolder = npc.isRed ? 'blueHolder' : 'redHolder';
+            if(dist < SPEED * 200 && !this.state[flagHolder]){
+              // NPC captures flag
+              this.state[flagHolder] = npc.nick;
+              console.log('NPC captured flag!', npc.nick);
+              this.tellState();
+            }
+          }
+        }
+      }, NPC_UPDATE_INTERVAL);
     }
     //////////////////////////////////////////////////////////
     reset(){
@@ -147,8 +291,9 @@ class GameManager /*extends THREE.EventDispatcher*/ {
           this.reset();
           res.send('ok');
           break;
-        case 'add-dum':
-          this.addDum();
+        case 'setNpcCount':
+          this.npcCount = Math.max(0, Math.min(20, data.count || 0));
+          console.log('NPC count set to', this.npcCount);
           res.send('ok');
           break;
         case 'passFlag':
@@ -178,6 +323,9 @@ class GameManager /*extends THREE.EventDispatcher*/ {
       let dt = new Date();
       dt.setSeconds( dt.getSeconds() + 4, 0 );
       console.log('game start time:',dt.toISOString());
+
+      // Spawn NPCs before marking started
+      this.startNpcs();
 
       this.state.started = true;
       this.state.startedBy = data.nick;
