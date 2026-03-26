@@ -5,3 +5,5 @@ dist/
 .DS_Store
 *.crt
 *.pem
+firebase-sa.json
+.firebase/
