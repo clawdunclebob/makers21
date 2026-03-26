@@ -39,6 +39,9 @@ window.FACEMESH_TESSELATION = FACEMESH_TESSELATION;
 // Import Deepstream for multiplayer networking
 import { DeepstreamClient } from '@deepstream/client';
 
+// Import local game manager for offline play
+import { LocalDeepstreamClient } from './services/LocalGameManager.js';
+
 // Import core modules
 import gameState from './core/GameState.js';
 import networkService from './services/NetworkService.js';
@@ -89,8 +92,14 @@ const WS_PORT = IS_SECURE ? 443 : 6020;
  */
 async function getServerAddress() {
   const urlParams = new URLSearchParams(window.location.search);
-  const serverParam = urlParams.get('server');
 
+  // Check for local mode
+  if (urlParams.get('mode') === 'local') {
+    console.log('Using local game mode');
+    return '__local__';
+  }
+
+  const serverParam = urlParams.get('server');
   if (serverParam) {
     console.log('Using server from URL param:', serverParam);
     return serverParam;
@@ -154,10 +163,26 @@ function promptForServer(errorMsg) {
       }
     };
 
+    const handleLocal = () => {
+      dialog.style.display = 'none';
+      const newUrl = new URL(window.location);
+      newUrl.searchParams.set('mode', 'local');
+      newUrl.searchParams.delete('server');
+      window.history.replaceState({}, '', newUrl);
+      resolve('__local__');
+    };
+
     newBtn.addEventListener('click', handleConnect);
     newInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') handleConnect();
     });
+
+    const localBtn = document.getElementById('local-play');
+    if (localBtn) {
+      const newLocalBtn = localBtn.cloneNode(true);
+      localBtn.parentNode.replaceChild(newLocalBtn, localBtn);
+      newLocalBtn.addEventListener('click', handleLocal);
+    }
   });
 }
 
@@ -257,13 +282,30 @@ document.addEventListener('DOMContentLoaded', async () => {
   let deepStreamClient;
   let serverHost = await getServerAddress();
 
-  while (!deepStreamClient) {
-    showConnectingOverlay(serverHost);
-    try {
-      deepStreamClient = await connectWithTimeout(serverHost);
-    } catch (err) {
-      console.warn('Connection failed:', err.message);
-      serverHost = await promptForServer(`Failed to connect to ${WS_PROTOCOL}${serverHost}:${WS_PORT} — ${err.message}`);
+  if (serverHost === '__local__') {
+    // Local mode — no server needed
+    showConnectingOverlay('local');
+    document.getElementById('connecting-text').textContent = 'Starting local game...';
+    deepStreamClient = new LocalDeepstreamClient();
+    await deepStreamClient.login();
+    console.log('Local game mode initialized');
+  } else {
+    while (!deepStreamClient) {
+      showConnectingOverlay(serverHost);
+      try {
+        deepStreamClient = await connectWithTimeout(serverHost);
+      } catch (err) {
+        console.warn('Connection failed:', err.message);
+        serverHost = await promptForServer(`Failed to connect to ${WS_PROTOCOL}${serverHost}:${WS_PORT} — ${err.message}`);
+        if (serverHost === '__local__') {
+          showConnectingOverlay('local');
+          document.getElementById('connecting-text').textContent = 'Starting local game...';
+          deepStreamClient = new LocalDeepstreamClient();
+          await deepStreamClient.login();
+          console.log('Local game mode initialized');
+          break;
+        }
+      }
     }
   }
 

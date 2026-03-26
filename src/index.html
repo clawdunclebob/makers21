@@ -64,7 +64,11 @@
           <span id="server-port" style="padding: 10px 8px; font-size: 16px; background: #444; color: #888; white-space: nowrap; user-select: none;">:6020</span>
         </div>
       </div>
-      <input type="button" id="server-connect" class="btn" value="Connect" style="padding: 10px 30px; font-size: 16px; cursor: pointer;">
+      <div style="display: flex; gap: 12px; justify-content: center; margin-top: 8px;">
+        <input type="button" id="server-connect" class="btn" value="Connect" style="padding: 10px 30px; font-size: 16px; cursor: pointer;">
+        <input type="button" id="local-play" class="btn" value="⚡ Play Local" style="padding: 10px 30px; font-size: 16px; cursor: pointer; background: #1a3a1a; border-color: #4a4;">
+      </div>
+      <div style="color: #666; font-size: 12px; margin-top: 8px;">Local mode: no server needed, play with bots</div>
       <div id="server-status" style="display: none; color: #aaa; margin-top: 15px; font-size: 14px;"></div>
     </div>
   </div>
